@@ -7,6 +7,7 @@ Contains all query-related methods for both text and multimodal queries
 import json
 import hashlib
 import re
+import asyncio
 from typing import Dict, List, Any
 from pathlib import Path
 from lightrag import QueryParam
@@ -540,9 +541,6 @@ class QueryMixin:
         Returns:
             tuple: (processed prompt, image count)
         """
-        enhanced_prompt = prompt
-        images_processed = 0
-
         # Initialize image cache
         self._current_images_base64 = []
 
@@ -553,57 +551,85 @@ class QueryMixin:
         )
 
         # First, let's see what matches we find
-        matches = re.findall(image_path_pattern, prompt)
+        matches = list(re.finditer(image_path_pattern, prompt))
         self.logger.info(f"Found {len(matches)} image path matches in prompt")
 
-        def replace_image_path(match):
-            nonlocal images_processed
+        if not matches:
+            return prompt, 0
 
+        async def process_match(match):
             image_path = match.group(1).strip()
             self.logger.debug(f"Processing image path: '{image_path}'")
 
             # Validate path format (basic check)
             if not image_path or len(image_path) < 3:
                 self.logger.warning(f"Invalid image path format: {image_path}")
-                return match.group(0)  # Keep original
+                return None
 
             # Use utility function to validate image file
             self.logger.debug(f"Calling validate_image_file for: {image_path}")
-            is_valid = validate_image_file(image_path)
+            # Run blocking I/O in thread pool
+            is_valid = await asyncio.to_thread(validate_image_file, image_path)
             self.logger.debug(f"Validation result for {image_path}: {is_valid}")
 
             if not is_valid:
                 self.logger.warning(f"Image validation failed for: {image_path}")
-                return match.group(0)  # Keep original if validation fails
+                return None
 
             try:
                 # Encode image to base64 using utility function
                 self.logger.debug(f"Attempting to encode image: {image_path}")
-                image_base64 = encode_image_to_base64(image_path)
-                if image_base64:
-                    images_processed += 1
-                    # Save base64 to instance variable for later use
-                    self._current_images_base64.append(image_base64)
+                # Run blocking I/O in thread pool
+                image_base64 = await asyncio.to_thread(
+                    encode_image_to_base64, image_path
+                )
 
-                    # Keep original path info and add VLM marker
-                    result = f"Image Path: {image_path}\n[VLM_IMAGE_{images_processed}]"
-                    self.logger.debug(
-                        f"Successfully processed image {images_processed}: {image_path}"
-                    )
-                    return result
+                if image_base64:
+                    return image_base64
                 else:
                     self.logger.error(f"Failed to encode image: {image_path}")
-                    return match.group(0)  # Keep original if encoding failed
+                    return None
 
             except Exception as e:
                 self.logger.error(f"Failed to process image {image_path}: {e}")
-                return match.group(0)  # Keep original
+                return None
 
-        # Execute replacement
-        enhanced_prompt = re.sub(
-            image_path_pattern, replace_image_path, enhanced_prompt
-        )
+        # Process all images concurrently
+        base64_results = await asyncio.gather(*[process_match(m) for m in matches])
 
+        # Reconstruct the prompt
+        new_prompt_parts = []
+        last_end = 0
+        images_processed = 0
+
+        for match, base64_result in zip(matches, base64_results):
+            start, end = match.span()
+            # Append text before this match
+            new_prompt_parts.append(prompt[last_end:start])
+
+            if base64_result:
+                images_processed += 1
+                self._current_images_base64.append(base64_result)
+                image_path = match.group(1).strip()
+
+                # Create replacement string
+                replacement = (
+                    f"Image Path: {image_path}\n[VLM_IMAGE_{images_processed}]"
+                )
+                self.logger.debug(
+                    f"Successfully processed image {images_processed}: {image_path}"
+                )
+                new_prompt_parts.append(replacement)
+            else:
+                # Keep original matched text if processing failed
+                new_prompt_parts.append(match.group(0))
+
+            last_end = end
+
+        # Append remaining text
+        new_prompt_parts.append(prompt[last_end:])
+
+        enhanced_prompt = "".join(new_prompt_parts)
         return enhanced_prompt, images_processed
 
     def _build_vlm_messages_with_images(
