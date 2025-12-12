@@ -10,6 +10,18 @@ from pathlib import Path
 from lightrag.utils import logger
 
 
+IMAGE_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".bmp",
+    ".webp",
+    ".tiff",
+    ".tif",
+}
+
+
 def separate_content(
     content_list: List[Dict[str, Any]],
 ) -> Tuple[str, List[Dict[str, Any]]]:
@@ -99,24 +111,7 @@ def validate_image_file(image_path: str, max_size_mb: int = 50) -> bool:
             return False
 
         # Check file extension
-        image_extensions = [
-            ".jpg",
-            ".jpeg",
-            ".png",
-            ".gif",
-            ".bmp",
-            ".webp",
-            ".tiff",
-            ".tif",
-        ]
-
-        path_lower = str(path).lower()
-        has_valid_extension = any(path_lower.endswith(ext) for ext in image_extensions)
-        logger.debug(
-            f"File extension check - path: {path_lower}, valid: {has_valid_extension}"
-        )
-
-        if not has_valid_extension:
+        if path.suffix.lower() not in IMAGE_EXTENSIONS:
             logger.warning(f"File does not appear to be an image: {image_path}")
             return False
 
