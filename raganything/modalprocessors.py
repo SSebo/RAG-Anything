@@ -547,21 +547,24 @@ class BaseModalProcessor:
     def _robust_json_parse(self, response: str) -> dict:
         """Robust JSON parsing with multiple fallback strategies"""
 
+        # Extract candidates once to avoid redundant processing
+        candidates = self._extract_all_json_candidates(response)
+
         # Strategy 1: Try direct parsing first
-        for json_candidate in self._extract_all_json_candidates(response):
+        for json_candidate in candidates:
             result = self._try_parse_json(json_candidate)
             if result:
                 return result
 
         # Strategy 2: Try with basic cleanup
-        for json_candidate in self._extract_all_json_candidates(response):
+        for json_candidate in candidates:
             cleaned = self._basic_json_cleanup(json_candidate)
             result = self._try_parse_json(cleaned)
             if result:
                 return result
 
         # Strategy 3: Try progressive quote fixing
-        for json_candidate in self._extract_all_json_candidates(response):
+        for json_candidate in candidates:
             fixed = self._progressive_quote_fix(json_candidate)
             result = self._try_parse_json(fixed)
             if result:
@@ -575,26 +578,22 @@ class BaseModalProcessor:
         candidates = []
 
         # Method 1: JSON in code blocks
-        import re
-
         json_blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", response, re.DOTALL)
         candidates.extend(json_blocks)
 
         # Method 2: Balanced braces
-        brace_count = 0
-        start_pos = -1
+        # Use a more efficient approach than character-by-character iteration in Python
+        # Find the first '{' and last '}' to extract the potential JSON object
+        try:
+            start_idx = response.find("{")
+            end_idx = response.rfind("}")
 
-        for i, char in enumerate(response):
-            if char == "{":
-                if brace_count == 0:
-                    start_pos = i
-                brace_count += 1
-            elif char == "}":
-                brace_count -= 1
-                if brace_count == 0 and start_pos != -1:
-                    candidates.append(response[start_pos : i + 1])
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                candidates.append(response[start_idx : end_idx + 1])
+        except Exception:
+            pass
 
-        # Method 3: Simple regex fallback
+        # Method 3: Simple regex fallback (matches the widest possible {...})
         simple_match = re.search(r"\{.*\}", response, re.DOTALL)
         if simple_match:
             candidates.append(simple_match.group(0))
