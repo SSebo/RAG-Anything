@@ -365,30 +365,41 @@ class BatchMixin:
                 f"Processing {len(parse_result.successful_files)} files with RAG"
             )
 
-            # Process files with RAG (this could be parallelized in the future)
-            for file_path in parse_result.successful_files:
-                try:
-                    # Process the successfully parsed file with RAG
-                    await self.process_document_complete(
-                        file_path,
-                        output_dir=output_dir,
-                        parse_method=parse_method,
-                        **kwargs,
-                    )
+            # Process files with RAG concurrently
+            # Use semaphore to limit concurrent processing
+            semaphore = asyncio.Semaphore(max_workers)
 
-                    # Get some statistics about the processed content
-                    # This would require additional tracking in the RAG system
-                    rag_results[file_path] = {"status": "success", "processed": True}
+            async def process_single_rag(file_path):
+                async with semaphore:
+                    try:
+                        # Process the successfully parsed file with RAG
+                        await self.process_document_complete(
+                            file_path,
+                            output_dir=output_dir,
+                            parse_method=parse_method,
+                            **kwargs,
+                        )
+                        return file_path, {"status": "success", "processed": True}
+                    except Exception as e:
+                        self.logger.error(
+                            f"Failed to process {file_path} with RAG: {str(e)}"
+                        )
+                        return file_path, {
+                            "status": "failed",
+                            "error": str(e),
+                            "processed": False,
+                        }
 
-                except Exception as e:
-                    self.logger.error(
-                        f"Failed to process {file_path} with RAG: {str(e)}"
-                    )
-                    rag_results[file_path] = {
-                        "status": "failed",
-                        "error": str(e),
-                        "processed": False,
-                    }
+            # Create tasks for all successful files
+            tasks = [
+                process_single_rag(file_path) for file_path in parse_result.successful_files
+            ]
+
+            # Wait for all tasks to complete
+            results = await asyncio.gather(*tasks)
+
+            # Collect results
+            rag_results.update(dict(results))
 
         processing_time = time.time() - start_time
 
