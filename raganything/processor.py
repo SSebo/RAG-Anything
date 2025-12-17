@@ -899,6 +899,10 @@ class ProcessorMixin:
             # Generate chunk_id
             chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
 
+            # Cache values in data for reuse in later stages
+            data["formatted_content"] = formatted_chunk_content
+            data["chunk_id"] = chunk_id
+
             # Calculate tokens
             tokens = len(self.lightrag.tokenizer.encode(formatted_chunk_content))
 
@@ -1050,13 +1054,18 @@ class ProcessorMixin:
             content_type = data["content_type"]
             original_item = data["original_item"]
 
-            # Apply the same chunk template to get the formatted content
-            formatted_chunk_content = self._apply_chunk_template(
-                content_type, original_item, description
-            )
+            # Use cached values if available, otherwise recalculate
+            formatted_chunk_content = data.get("formatted_content")
+            chunk_id = data.get("chunk_id")
 
-            # Generate chunk_id using the formatted content (same as in _convert_to_lightrag_chunks)
-            chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
+            if formatted_chunk_content is None or chunk_id is None:
+                # Apply the same chunk template to get the formatted content
+                formatted_chunk_content = self._apply_chunk_template(
+                    content_type, original_item, description
+                )
+
+                # Generate chunk_id using the formatted content (same as in _convert_to_lightrag_chunks)
+                chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
 
             # Generate entity_id using LightRAG's standard format
             entity_id = compute_mdhash_id(entity_name, prefix="ent-")
@@ -1212,11 +1221,16 @@ class ProcessorMixin:
             content_type = data["content_type"]
             original_item = data["original_item"]
 
-            # Use the same template formatting as in _convert_to_lightrag_chunks_type_aware
-            formatted_chunk_content = self._apply_chunk_template(
-                content_type, original_item, description
-            )
-            chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
+            # Use cached values if available, otherwise recalculate
+            formatted_chunk_content = data.get("formatted_content")
+            chunk_id = data.get("chunk_id")
+
+            if formatted_chunk_content is None or chunk_id is None:
+                # Use the same template formatting as in _convert_to_lightrag_chunks_type_aware
+                formatted_chunk_content = self._apply_chunk_template(
+                    content_type, original_item, description
+                )
+                chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
 
             chunk_to_modal_entity[chunk_id] = data["entity_info"]["entity_name"]
             chunk_to_file_path[chunk_id] = data.get("file_path", "multimodal_content")
