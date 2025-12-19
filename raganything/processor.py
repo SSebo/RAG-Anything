@@ -899,6 +899,11 @@ class ProcessorMixin:
             # Generate chunk_id
             chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
 
+            # Optimization: Store formatted content and chunk_id in data for reuse
+            # This prevents recalculation in subsequent stages
+            data["formatted_chunk_content"] = formatted_chunk_content
+            data["chunk_id"] = chunk_id
+
             # Calculate tokens
             tokens = len(self.lightrag.tokenizer.encode(formatted_chunk_content))
 
@@ -1048,15 +1053,20 @@ class ProcessorMixin:
             entity_name = entity_info["entity_name"]
             description = data["description"]
             content_type = data["content_type"]
-            original_item = data["original_item"]
 
-            # Apply the same chunk template to get the formatted content
-            formatted_chunk_content = self._apply_chunk_template(
-                content_type, original_item, description
-            )
-
-            # Generate chunk_id using the formatted content (same as in _convert_to_lightrag_chunks)
-            chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
+            # Use cached formatted content and chunk_id if available (optimization)
+            if "formatted_chunk_content" in data and "chunk_id" in data:
+                # Reuse cached values
+                chunk_id = data["chunk_id"]
+                # formatted_chunk_content is not needed for entity generation itself,
+                # but we use chunk_id as source_id
+            else:
+                # Fallback: Recalculate if not cached
+                original_item = data["original_item"]
+                formatted_chunk_content = self._apply_chunk_template(
+                    content_type, original_item, description
+                )
+                chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
 
             # Generate entity_id using LightRAG's standard format
             entity_id = compute_mdhash_id(entity_name, prefix="ent-")
@@ -1208,15 +1218,18 @@ class ProcessorMixin:
         chunk_to_file_path = {}
 
         for data in multimodal_data_list:
-            description = data["description"]
-            content_type = data["content_type"]
-            original_item = data["original_item"]
-
-            # Use the same template formatting as in _convert_to_lightrag_chunks_type_aware
-            formatted_chunk_content = self._apply_chunk_template(
-                content_type, original_item, description
-            )
-            chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
+            # Use cached formatted content and chunk_id if available (optimization)
+            if "chunk_id" in data:
+                chunk_id = data["chunk_id"]
+            else:
+                # Fallback: Recalculate if not cached
+                description = data["description"]
+                content_type = data["content_type"]
+                original_item = data["original_item"]
+                formatted_chunk_content = self._apply_chunk_template(
+                    content_type, original_item, description
+                )
+                chunk_id = compute_mdhash_id(formatted_chunk_content, prefix="chunk-")
 
             chunk_to_modal_entity[chunk_id] = data["entity_info"]["entity_name"]
             chunk_to_file_path[chunk_id] = data.get("file_path", "multimodal_content")
