@@ -155,8 +155,51 @@ class BatchParser:
 
         return supported_files
 
+    def _is_already_processed(self, file_path: Path, file_output_dir: Path) -> bool:
+        """
+        Check if the file has already been processed and the output is newer than the input file.
+        """
+        file_stem = file_path.stem
+
+        # Candidates for output files to check
+        candidates = []
+
+        if self.parser_type == "mineru":
+            # Mineru creates a subdirectory with the file name inside the output directory
+            # Structure: output_dir/file_stem/file_stem/file_stem_content_list.json
+            base_search_dir = file_output_dir / file_stem
+
+            # Check for standard content list json
+            candidates.append(base_search_dir / f"{file_stem}_content_list.json")
+
+            # Check for method-specific subdirectories
+            for method in ["auto", "ocr", "txt", "vlm"]:
+                candidates.append(
+                    base_search_dir / method / f"{file_stem}_content_list.json"
+                )
+
+        elif self.parser_type == "docling":
+            # Docling output structure: output_dir/file_stem/docling/file_stem.json
+            # Note: DoclingParser uses file_output_dir as the base, then adds file_stem/docling
+            candidates.append(
+                file_output_dir / file_stem / "docling" / f"{file_stem}.json"
+            )
+
+        for candidate in candidates:
+            if candidate.exists():
+                # Check modification time
+                if candidate.stat().st_mtime > file_path.stat().st_mtime:
+                    return True
+
+        return False
+
     def process_single_file(
-        self, file_path: str, output_dir: str, parse_method: str = "auto", **kwargs
+        self,
+        file_path: str,
+        output_dir: str,
+        parse_method: str = "auto",
+        force_reprocess: bool = False,
+        **kwargs,
     ) -> Tuple[bool, str, Optional[str]]:
         """
         Process a single file
@@ -165,6 +208,7 @@ class BatchParser:
             file_path: Path to the file to process
             output_dir: Output directory
             parse_method: Parsing method
+            force_reprocess: Whether to force reprocessing even if output exists
             **kwargs: Additional parser arguments
 
         Returns:
@@ -172,11 +216,21 @@ class BatchParser:
         """
         try:
             start_time = time.time()
+            path_obj = Path(file_path)
 
             # Create file-specific output directory
-            file_name = Path(file_path).stem
+            file_name = path_obj.stem
             file_output_dir = Path(output_dir) / file_name
             file_output_dir.mkdir(parents=True, exist_ok=True)
+
+            # Check if already processed
+            if not force_reprocess and self._is_already_processed(
+                path_obj, file_output_dir
+            ):
+                self.logger.info(
+                    f"Skipping {file_path} - already processed and up-to-date"
+                )
+                return True, file_path, None
 
             # Parse the document
             content_list = self.parser.parse_document(
@@ -206,6 +260,7 @@ class BatchParser:
         output_dir: str,
         parse_method: str = "auto",
         recursive: bool = True,
+        force_reprocess: bool = False,
         **kwargs,
     ) -> BatchProcessingResult:
         """
@@ -216,6 +271,7 @@ class BatchParser:
             output_dir: Base output directory
             parse_method: Parsing method for all files
             recursive: Whether to search directories recursively
+            force_reprocess: Whether to force reprocessing even if output exists
             **kwargs: Additional parser arguments
 
         Returns:
@@ -266,6 +322,7 @@ class BatchParser:
                         file_path,
                         output_dir,
                         parse_method,
+                        force_reprocess=force_reprocess,
                         **kwargs,
                     ): file_path
                     for file_path in supported_files
@@ -324,6 +381,7 @@ class BatchParser:
         output_dir: str,
         parse_method: str = "auto",
         recursive: bool = True,
+        force_reprocess: bool = False,
         **kwargs,
     ) -> BatchProcessingResult:
         """
@@ -334,6 +392,7 @@ class BatchParser:
             output_dir: Base output directory
             parse_method: Parsing method for all files
             recursive: Whether to search directories recursively
+            force_reprocess: Whether to force reprocessing even if output exists
             **kwargs: Additional parser arguments
 
         Returns:
@@ -343,12 +402,14 @@ class BatchParser:
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             None,
-            self.process_batch,
-            file_paths,
-            output_dir,
-            parse_method,
-            recursive,
-            **kwargs,
+            lambda: self.process_batch(
+                file_paths,
+                output_dir,
+                parse_method,
+                recursive,
+                force_reprocess=force_reprocess,
+                **kwargs,
+            ),
         )
 
 
@@ -386,6 +447,9 @@ def main():
     parser.add_argument(
         "--timeout", type=int, default=300, help="Timeout per file (seconds)"
     )
+    parser.add_argument(
+        "--force", action="store_true", help="Force reprocessing of existing files"
+    )
 
     args = parser.parse_args()
 
@@ -410,6 +474,7 @@ def main():
             output_dir=args.output,
             parse_method=args.method,
             recursive=args.recursive,
+            force_reprocess=args.force,
         )
 
         # Print summary
