@@ -1,0 +1,1 @@
+## 2025-12-30 - [Async RAG Insertion]\n**Learning:** Sequential processing in async functions can be a hidden bottleneck. Even if individual steps are async, awaiting them in a loop blocks concurrency. \n**Action:** Always look for loops awaiting async functions and consider `asyncio.gather` with a semaphore.
