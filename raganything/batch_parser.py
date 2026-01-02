@@ -137,16 +137,16 @@ class BatchParser:
                     # Recursively find all files
                     for file_path in path.rglob("*"):
                         if (
-                            file_path.is_file()
-                            and file_path.suffix.lower() in supported_extensions
+                            file_path.suffix.lower() in supported_extensions
+                            and file_path.is_file()
                         ):
                             supported_files.append(str(file_path))
                 else:
                     # Only files in the directory (not subdirectories)
                     for file_path in path.glob("*"):
                         if (
-                            file_path.is_file()
-                            and file_path.suffix.lower() in supported_extensions
+                            file_path.suffix.lower() in supported_extensions
+                            and file_path.is_file()
                         ):
                             supported_files.append(str(file_path))
 
