@@ -101,32 +101,37 @@ class ProcessorMixin:
         Returns:
             str: Content-based document ID with doc- prefix
         """
-        from lightrag.utils import compute_mdhash_id
-
-        # Extract key content for ID generation
-        content_hash_data = []
+        # Optimize memory usage by using incremental hashing instead of large string concatenation
+        hasher = hashlib.md5()
+        first = True
 
         for item in content_list:
+            text_to_hash = None
             if isinstance(item, dict):
                 # For text content, use the text
                 if item.get("type") == "text" and item.get("text"):
-                    content_hash_data.append(item["text"].strip())
+                    text_to_hash = item["text"].strip()
                 # For other content types, use key identifiers
                 elif item.get("type") == "image" and item.get("img_path"):
-                    content_hash_data.append(f"image:{item['img_path']}")
+                    text_to_hash = f"image:{item['img_path']}"
                 elif item.get("type") == "table" and item.get("table_body"):
-                    content_hash_data.append(f"table:{item['table_body']}")
+                    text_to_hash = f"table:{item['table_body']}"
                 elif item.get("type") == "equation" and item.get("text"):
-                    content_hash_data.append(f"equation:{item['text']}")
+                    text_to_hash = f"equation:{item['text']}"
                 else:
                     # For other types, use string representation
-                    content_hash_data.append(str(item))
+                    text_to_hash = str(item)
 
-        # Create a content signature
-        content_signature = "\n".join(content_hash_data)
+            if text_to_hash:
+                # Replicate "\n".join() behavior: add separator before item if not first
+                if not first:
+                    hasher.update(b"\n")
+                hasher.update(text_to_hash.encode("utf-8"))
+                first = False
 
-        # Generate doc_id from content
-        doc_id = compute_mdhash_id(content_signature, prefix="doc-")
+        # Generate doc_id from content hash
+        # Equivalent to compute_mdhash_id(content_signature, prefix="doc-")
+        doc_id = "doc-" + hasher.hexdigest()
 
         return doc_id
 
