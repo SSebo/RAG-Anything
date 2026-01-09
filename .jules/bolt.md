@@ -1,0 +1,3 @@
+## 2024-05-23 - [Redundant Stat Calls in File Processing]
+**Learning:** File processing workflows that rely on multiple helper methods (`_generate_cache_key`, `_get_cached_result`, `_store_cached_result`) often inadvertently perform redundant `stat()` calls for the same file. In `raganything/processor.py`, `file_path.stat().st_mtime` was called 3-4 times per file.
+**Action:** Lift the `stat()` call to the highest possible level (e.g., the entry point method `parse_document`) and pass the `mtime` or `stat_result` down to all helper methods. This reduces system call overhead, especially in batch processing scenarios.
