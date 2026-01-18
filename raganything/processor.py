@@ -93,7 +93,8 @@ class ProcessorMixin:
 
     def _generate_content_based_doc_id(self, content_list: List[Dict[str, Any]]) -> str:
         """
-        Generate doc_id based on document content
+        Generate doc_id based on document content.
+        Uses incremental hashing to avoid building a large string in memory.
 
         Args:
             content_list: Parsed content list
@@ -101,34 +102,33 @@ class ProcessorMixin:
         Returns:
             str: Content-based document ID with doc- prefix
         """
-        from lightrag.utils import compute_mdhash_id
-
-        # Extract key content for ID generation
-        content_hash_data = []
+        hash_obj = hashlib.md5()
+        first_item = True
 
         for item in content_list:
+            text_part = None
             if isinstance(item, dict):
                 # For text content, use the text
                 if item.get("type") == "text" and item.get("text"):
-                    content_hash_data.append(item["text"].strip())
+                    text_part = item["text"].strip()
                 # For other content types, use key identifiers
                 elif item.get("type") == "image" and item.get("img_path"):
-                    content_hash_data.append(f"image:{item['img_path']}")
+                    text_part = f"image:{item['img_path']}"
                 elif item.get("type") == "table" and item.get("table_body"):
-                    content_hash_data.append(f"table:{item['table_body']}")
+                    text_part = f"table:{item['table_body']}"
                 elif item.get("type") == "equation" and item.get("text"):
-                    content_hash_data.append(f"equation:{item['text']}")
+                    text_part = f"equation:{item['text']}"
                 else:
                     # For other types, use string representation
-                    content_hash_data.append(str(item))
+                    text_part = str(item)
 
-        # Create a content signature
-        content_signature = "\n".join(content_hash_data)
+            if text_part is not None:
+                if not first_item:
+                    hash_obj.update(b"\n")
+                hash_obj.update(text_part.encode())
+                first_item = False
 
-        # Generate doc_id from content
-        doc_id = compute_mdhash_id(content_signature, prefix="doc-")
-
-        return doc_id
+        return "doc-" + hash_obj.hexdigest()
 
     async def _get_cached_result(
         self, cache_key: str, file_path: Path, parse_method: str = None, **kwargs
