@@ -42,7 +42,11 @@ class ProcessorMixin:
             return os.path.basename(file_path)
 
     def _generate_cache_key(
-        self, file_path: Path, parse_method: str = None, **kwargs
+        self,
+        file_path: Path,
+        parse_method: str = None,
+        mtime: float = None,
+        **kwargs,
     ) -> str:
         """
         Generate cache key based on file path and parsing configuration
@@ -50,14 +54,16 @@ class ProcessorMixin:
         Args:
             file_path: Path to the file
             parse_method: Parse method used
+            mtime: File modification time (optional, to avoid extra stat calls)
             **kwargs: Additional parser parameters
 
         Returns:
             str: Cache key for the file and configuration
         """
 
-        # Get file modification time
-        mtime = file_path.stat().st_mtime
+        # Get file modification time if not provided
+        if mtime is None:
+            mtime = file_path.stat().st_mtime
 
         # Create configuration dict for cache key
         config_dict = {
@@ -131,7 +137,12 @@ class ProcessorMixin:
         return doc_id
 
     async def _get_cached_result(
-        self, cache_key: str, file_path: Path, parse_method: str = None, **kwargs
+        self,
+        cache_key: str,
+        file_path: Path,
+        parse_method: str = None,
+        mtime: float = None,
+        **kwargs,
     ) -> tuple[List[Dict[str, Any]], str] | None:
         """
         Get cached parsing result if available and valid
@@ -140,6 +151,7 @@ class ProcessorMixin:
             cache_key: Cache key to look up
             file_path: Path to the file for mtime check
             parse_method: Parse method used
+            mtime: File modification time (optional, to avoid extra stat calls)
             **kwargs: Additional parser parameters
 
         Returns:
@@ -154,7 +166,11 @@ class ProcessorMixin:
                 return None
 
             # Check file modification time
-            current_mtime = file_path.stat().st_mtime
+            if mtime is None:
+                current_mtime = file_path.stat().st_mtime
+            else:
+                current_mtime = mtime
+
             cached_mtime = cached_data.get("mtime", 0)
 
             if current_mtime != cached_mtime:
@@ -216,6 +232,7 @@ class ProcessorMixin:
         doc_id: str,
         file_path: Path,
         parse_method: str = None,
+        mtime: float = None,
         **kwargs,
     ) -> None:
         """
@@ -227,6 +244,7 @@ class ProcessorMixin:
             doc_id: Content-based document ID
             file_path: Path to the file for mtime storage
             parse_method: Parse method used
+            mtime: File modification time (optional, to avoid extra stat calls)
             **kwargs: Additional parser parameters
         """
         if not hasattr(self, "parse_cache") or self.parse_cache is None:
@@ -234,7 +252,10 @@ class ProcessorMixin:
 
         try:
             # Get file modification time
-            file_mtime = file_path.stat().st_mtime
+            if mtime is None:
+                file_mtime = file_path.stat().st_mtime
+            else:
+                file_mtime = mtime
 
             # Create parsing configuration
             parse_config = {
@@ -309,15 +330,26 @@ class ProcessorMixin:
         self.logger.info(f"Starting document parsing: {file_path}")
 
         file_path = Path(file_path)
-        if not file_path.exists():
+        try:
+            # Get mtime once to avoid multiple stat calls
+            # stat() raises FileNotFoundError if file doesn't exist
+            st = file_path.stat()
+            mtime = st.st_mtime
+        except FileNotFoundError:
             raise FileNotFoundError(f"File not found: {file_path}")
+        except OSError as e:
+            # Handle other OS errors (e.g. permission denied)
+            self.logger.error(f"Error accessing file {file_path}: {e}")
+            raise e
 
         # Generate cache key based on file and configuration
-        cache_key = self._generate_cache_key(file_path, parse_method, **kwargs)
+        cache_key = self._generate_cache_key(
+            file_path, parse_method, mtime=mtime, **kwargs
+        )
 
         # Check cache first
         cached_result = await self._get_cached_result(
-            cache_key, file_path, parse_method, **kwargs
+            cache_key, file_path, parse_method, mtime=mtime, **kwargs
         )
         if cached_result is not None:
             content_list, doc_id = cached_result
@@ -430,7 +462,13 @@ class ProcessorMixin:
 
         # Store result in cache
         await self._store_cached_result(
-            cache_key, content_list, doc_id, file_path, parse_method, **kwargs
+            cache_key,
+            content_list,
+            doc_id,
+            file_path,
+            parse_method,
+            mtime=mtime,
+            **kwargs,
         )
 
         # Display content statistics if requested
@@ -968,9 +1006,9 @@ class ProcessorMixin:
                     table_img_path=table_img_path,
                     table_caption=", ".join(table_caption) if table_caption else "None",
                     table_body=table_body,
-                    table_footnote=", ".join(table_footnote)
-                    if table_footnote
-                    else "None",
+                    table_footnote=(
+                        ", ".join(table_footnote) if table_footnote else "None"
+                    ),
                     enhanced_caption=description,
                 )
 
