@@ -101,34 +101,34 @@ class ProcessorMixin:
         Returns:
             str: Content-based document ID with doc- prefix
         """
-        from lightrag.utils import compute_mdhash_id
-
-        # Extract key content for ID generation
-        content_hash_data = []
+        # Optimized implementation using incremental hashing to avoid large memory allocation
+        hasher = hashlib.md5()
+        first = True
 
         for item in content_list:
+            content_str = None
             if isinstance(item, dict):
                 # For text content, use the text
                 if item.get("type") == "text" and item.get("text"):
-                    content_hash_data.append(item["text"].strip())
+                    content_str = item["text"].strip()
                 # For other content types, use key identifiers
                 elif item.get("type") == "image" and item.get("img_path"):
-                    content_hash_data.append(f"image:{item['img_path']}")
+                    content_str = f"image:{item['img_path']}"
                 elif item.get("type") == "table" and item.get("table_body"):
-                    content_hash_data.append(f"table:{item['table_body']}")
+                    content_str = f"table:{item['table_body']}"
                 elif item.get("type") == "equation" and item.get("text"):
-                    content_hash_data.append(f"equation:{item['text']}")
+                    content_str = f"equation:{item['text']}"
                 else:
                     # For other types, use string representation
-                    content_hash_data.append(str(item))
+                    content_str = str(item)
 
-        # Create a content signature
-        content_signature = "\n".join(content_hash_data)
+            if content_str is not None:
+                if not first:
+                    hasher.update(b"\n")
+                hasher.update(content_str.encode())
+                first = False
 
-        # Generate doc_id from content
-        doc_id = compute_mdhash_id(content_signature, prefix="doc-")
-
-        return doc_id
+        return f"doc-{hasher.hexdigest()}"
 
     async def _get_cached_result(
         self, cache_key: str, file_path: Path, parse_method: str = None, **kwargs
@@ -573,7 +573,7 @@ class ProcessorMixin:
             try:
                 content_type = item.get("type", "unknown")
                 self.logger.info(
-                    f"Processing item {i+1}/{len(multimodal_items)}: {content_type} content"
+                    f"Processing item {i + 1}/{len(multimodal_items)}: {content_type} content"
                 )
 
                 # Select appropriate processor
