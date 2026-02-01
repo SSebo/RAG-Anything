@@ -101,34 +101,43 @@ class ProcessorMixin:
         Returns:
             str: Content-based document ID with doc- prefix
         """
-        from lightrag.utils import compute_mdhash_id
-
-        # Extract key content for ID generation
-        content_hash_data = []
+        # Use incremental hashing to avoid creating large strings in memory
+        hasher = hashlib.md5()
+        first = True
 
         for item in content_list:
-            if isinstance(item, dict):
-                # For text content, use the text
-                if item.get("type") == "text" and item.get("text"):
-                    content_hash_data.append(item["text"].strip())
-                # For other content types, use key identifiers
-                elif item.get("type") == "image" and item.get("img_path"):
-                    content_hash_data.append(f"image:{item['img_path']}")
-                elif item.get("type") == "table" and item.get("table_body"):
-                    content_hash_data.append(f"table:{item['table_body']}")
-                elif item.get("type") == "equation" and item.get("text"):
-                    content_hash_data.append(f"equation:{item['text']}")
-                else:
-                    # For other types, use string representation
-                    content_hash_data.append(str(item))
+            if not isinstance(item, dict):
+                continue
 
-        # Create a content signature
-        content_signature = "\n".join(content_hash_data)
+            # Determine the string representation for this item
+            chunk_str = None
 
-        # Generate doc_id from content
-        doc_id = compute_mdhash_id(content_signature, prefix="doc-")
+            # For text content, use the text
+            if item.get("type") == "text" and item.get("text"):
+                chunk_str = item["text"].strip()
+            # For other content types, use key identifiers
+            elif item.get("type") == "image" and item.get("img_path"):
+                chunk_str = f"image:{item['img_path']}"
+            elif item.get("type") == "table" and item.get("table_body"):
+                chunk_str = f"table:{item['table_body']}"
+            elif item.get("type") == "equation" and item.get("text"):
+                chunk_str = f"equation:{item['text']}"
+            else:
+                # For other types, use string representation
+                chunk_str = str(item)
 
-        return doc_id
+            # Update hash
+            if not first:
+                hasher.update(b"\n")
+            else:
+                first = False
+
+            try:
+                hasher.update(chunk_str.encode("utf-8"))
+            except UnicodeEncodeError:
+                hasher.update(chunk_str.encode("utf-8", errors="replace"))
+
+        return f"doc-{hasher.hexdigest()}"
 
     async def _get_cached_result(
         self, cache_key: str, file_path: Path, parse_method: str = None, **kwargs
